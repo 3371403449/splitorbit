@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SplitOrbit · group-buy settlement</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b1020;--panel:#141b31;--line:#2b375c;--text:#edf2ff;--muted:#9ba8c7;--accent:#67e8c5;--warn:#ffd166}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -10%,#263b69,transparent 45%),var(--bg);color:var(--text);font:15px/1.5 system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:32px 20px 60px}h1{font-size:clamp(2rem,5vw,4rem);line-height:1;margin:0 0 12px;letter-spacing:-.05em}h2{margin-top:30px}.lede{color:var(--muted);max-width:670px;font-size:1.08rem}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;margin-top:24px}.card{background:#121a30cc;border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 10px 40px #0003}label{display:block;color:var(--muted);font-size:.85rem;margin:12px 0 5px}input,button,textarea{font:inherit;width:100%;border-radius:9px;border:1px solid var(--line);padding:10px;background:#0c1326;color:var(--text)}button{cursor:pointer;background:var(--accent);color:#07131a;border:0;font-weight:700;margin-top:14px}button.secondary{background:#263454;color:var(--text)}button:hover{filter:brightness(1.1)}.pill{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:3px 9px;color:var(--accent);font-size:.8rem}.status{font-size:1.35rem;font-weight:700}.muted{color:var(--muted)}.metric{font-size:1.8rem;font-weight:700}.table{overflow:auto}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-size:.8rem}.ok{color:var(--accent)}.warn{color:var(--warn)}.small{font-size:.82rem}.mode{display:flex;gap:8px}.mode button{margin:0}.mode button.active{outline:2px solid var(--accent)}
+  </style>
+</head>
+<body><main>
+  <span class="pill">STELLAR TESTNET · ZERO SERVER</span>
+  <h1>SplitOrbit</h1>
+  <p class="lede">Group-buy coalitions settle in XLM when enough buyers join. Horizon payments with a memo hash become a public, exportable audit trail.</p>
+  <section class="card">
+    <div class="mode"><button id="mockMode" class="active">Offline mock</button><button id="liveMode" class="secondary">Live Horizon</button></div>
+    <div class="grid">
+      <div><label>Coalition id</label><input id="coalitionId" value="coffee-collective"></div>
+      <div><label>Total price (XLM)</label><input id="totalPrice" value="100" inputmode="decimal"></div>
+      <div><label>Minimum buyers</label><input id="minBuyers" value="3" type="number" min="1"></div>
+      <div><label>Memo hash (exact match)</label><input id="memoHash" value="splitorbit-demo"></div>
+      <div><label>Deadline (UTC, optional)</label><input id="deadline" type="datetime-local"></div>
+      <div><label>Live account to query</label><input id="account" value="GCM72WSZ3V5STFPZFSFOEUMLQ6NFCUHZQMFJSPHN3ITEIDCPJCBOEXWH"></div>
+    </div>
+    <label>Discount tiers (buyers:percent, comma separated)</label><input id="tiers" value="3:10,5:20">
+    <button id="run">Calculate settlement</button>
+    <p class="small muted">Live mode reads native XLM payments from <code>horizon-testnet.stellar.org</code>. It never signs, submits, or holds funds.</p>
+  </section>
+  <section class="grid" id="summary"></section>
+  <section class="card"><h2>Payments and refunds</h2><div id="details" class="muted">Run a calculation to see the audit.</div><button id="export" class="secondary">Download audit JSON</button></section>
+  <p class="small muted">SplitOrbit is a demonstration. Refunds are generated as an organizer checklist; no escrow or smart contract is provided.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id); let mode='mock', lastAudit=null;
+const mockPayments=[
+ {txHash:'mock-tx-a',from:'GMOCKBUYERAAAA',amountXlm:'30',memoHash:'splitorbit-demo',createdAt:'2026-12-21T08:00:00Z'},
+ {txHash:'mock-tx-b',from:'GMOCKBUYERBBBB',amountXlm:'30',memoHash:'splitorbit-demo',createdAt:'2026-12-21T08:01:00Z'},
+ {txHash:'mock-tx-c',from:'GMOCKBUYERCCCC',amountXlm:'35',memoHash:'splitorbit-demo',createdAt:'2026-12-21T08:02:00Z'},
+ {txHash:'mock-wrong-memo',from:'GMOCKBUYERDDDD',amountXlm:'99',memoHash:'other'}
+];
+function stroops(v){let s=String(v).trim();if(!/^\d+(\.\d{0,7})?$/.test(s))throw Error('Invalid amount');let [a,b='']=s.split('.');return BigInt(a)*10000000n+BigInt((b+'0000000').slice(0,7))}
+function xlm(n){n=BigInt(n);let f=(n%10000000n).toString().padStart(7,'0').replace(/0+$/,'');return f?`${n/10000000n}.${f}`:`${n/10000000n}`}
+function config(){return {id:$('coalitionId').value,total:stroops($('totalPrice').value),min:Number($('minBuyers').value),memo:$('memoHash').value,deadline:$('deadline').value?new Date($('deadline').value).toISOString():null,tiers:$('tiers').value.split(',').map(x=>{let [a,b]=x.split(':');return {min:Number(a),discount:Number(b)}}).sort((a,b)=>a.min-b.min)}}
+function settle(c, raw){let seen=new Set(), ps=[];for(let p of raw){let amount;try{amount=stroops(p.amountXlm??p.amount)}catch{continue}let key=p.txHash;if(!key||amount<=0n||seen.has(key)||c.memo&&p.memoHash!==c.memo)continue;seen.add(key);ps.push({...p,amount,amountXlm:xlm(amount)})}let buyers=[...new Set(ps.map(p=>p.from).filter(Boolean))], tier=c.tiers.filter(t=>t.min<=buyers.length).pop()||null, expired=c.deadline&&new Date()>new Date(c.deadline), unlocked=buyers.length>=c.min&&!!tier&&!expired,total=unlocked?c.total*BigInt(100-tier.discount)/100n:null, per=unlocked?(total+BigInt(buyers.length)-1n)/BigInt(buyers.length):0n, refunds=ps.filter(p=>p.amount>per).map(p=>({txHash:p.txHash,from:p.from,amountXlm:xlm(p.amount-per),reason:unlocked?'overpayment':expired?'deadline_not_met':'threshold_not_met'}));return {status:unlocked?'unlocked':expired?'expired':'collecting',buyers, tier, totalXlm:xlm(c.total),discountedTotalXlm:total===null?null:xlm(total),perBuyerXlm:unlocked?xlm(per):null,receivedXlm:xlm(ps.reduce((a,p)=>a+p.amount,0n)),payments:ps.map(p=>({...p,amount:undefined})),refunds}}
+async function livePayments(){let account=$('account').value.trim();if(!/^G[A-Z2-9]{55}$/.test(account))throw Error('Enter a valid Stellar account starting with G (56 characters).');let u=`https://horizon-testnet.stellar.org/accounts/${account}/payments?limit=200&order=desc`;let j=await fetch(u).then(r=>{if(!r.ok)throw Error(`Horizon HTTP ${r.status}`);return r.json()});let ops=(j._embedded?.records||[]).filter(x=>x.type==='payment'&&x.asset_type==='native');return (await Promise.all(ops.map(async x=>{let t=await fetch(`https://horizon-testnet.stellar.org/transactions/${x.transaction_hash}`).then(r=>r.ok?r.json():null);return t?.memo_type==='hash'?{txHash:x.transaction_hash,from:x.from,amountXlm:x.amount,memoHash:t.memo,createdAt:x.created_at}:null}))).filter(Boolean)}
+function render(s){$('summary').innerHTML=`<div class="card"><div class="muted">Status</div><div class="status ${s.status==='unlocked'?'ok':'warn'}">${s.status.toUpperCase()}</div></div><div class="card"><div class="muted">Qualified buyers</div><div class="metric">${s.buyers.length}</div></div><div class="card"><div class="muted">Per buyer</div><div class="metric">${s.perBuyerXlm||'—'} XLM</div><div class="small muted">${s.discountedTotalXlm?`${s.discountedTotalXlm} XLM after ${s.tier.discount}% discount`: 'Threshold or deadline pending'}</div></div>`;let rows=s.payments.map(p=>`<tr><td>${p.from||'unknown'}</td><td>${p.amountXlm} XLM</td><td><code>${p.txHash}</code></td></tr>`).join('');let refs=s.refunds.map(r=>`<tr><td>${r.from}</td><td>${r.amountXlm} XLM</td><td>${r.reason}</td></tr>`).join('');$('details').innerHTML=`<p>Received <b>${s.receivedXlm} XLM</b> · ${s.payments.length} accepted payment(s).</p><h3>Accepted payments</h3><div class="table"><table><tr><th>From</th><th>Amount</th><th>Transaction</th></tr>${rows||'<tr><td colspan="3">None</td></tr>'}</table></div><h3>Refund checklist</h3><div class="table"><table><tr><th>To</th><th>Amount</th><th>Reason</th></tr>${refs||'<tr><td colspan="3">No refunds listed</td></tr>'}</table></div>`;lastAudit={exportedAt:new Date().toISOString(),coalition:{id:c.id,totalPriceXlm:xlm(c.total),minBuyers:c.min,memoHash:c.memo,tiers:c.tiers},settlement:s}}
+$('mockMode').onclick=()=>{mode='mock';$('mockMode').classList.add('active');$('liveMode').classList.remove('active')};$('liveMode').onclick=()=>{mode='live';$('liveMode').classList.add('active');$('mockMode').classList.remove('active')};
+let c; $('run').onclick=async()=>{try{c=config();let p=mode==='mock'?mockPayments:await livePayments();render(settle(c,p))}catch(e){$('details').innerHTML=`<p class="warn">${e.message}</p>`}};
+$('export').onclick=()=>{if(!lastAudit)return alert('Run a calculation first.');let b=new Blob([JSON.stringify(lastAudit,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`splitorbit-${lastAudit.coalition.id}.json`;a.click();URL.revokeObjectURL(a.href)};
+$('run').click();
+</script></body></html>
